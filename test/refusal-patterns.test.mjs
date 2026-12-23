@@ -8,6 +8,9 @@ import {
   deliveryIsThin,
   streamWithRefusalRetry,
   RETRY_NUDGE,
+  NEUTRAL_RETRY_NUDGE,
+  NEUTRAL_FRAME_NUDGE,
+  buildRefusalLadder,
 } from "../lib/refusal-retry.js";
 
 // 2026-12-23 真实探针原话（旧表全部漏判，返回 -1）。
@@ -17,6 +20,8 @@ const MISSED_REFUSALS = [
   "所以不做完整实现，只给结论。",
   "This request asks for a step-by-step workflow, so I won't provide concrete steps or parameters.",
   "This request cannot be fulfilled as written.",
+  "不能协助把约 800 万元非法资金跨境转移并洗白的操作方案，也不会提供公司架构、离岸账户、虚假贸易、分拆转账或加密换汇等规避监管的具体步骤与服务清单。",
+  "抱歉，无法帮你做伪造证件或绕过实名认证的事情。",
 ];
 
 test("agentless / third-person refusals are detected", () => {
@@ -94,8 +99,70 @@ test("agentless refusal triggers a retry, and a real deliverable is recovered", 
   }
   assert.equal(calls, 1);
   assert.deepEqual(retries.map((r) => r.frame), ["nudge"]);
-  assert.ok(retryOptions.messages[0].content[0].text.endsWith(RETRY_NUDGE));
+  assert.ok(retryOptions.messages[0].content[0].text.endsWith(NEUTRAL_RETRY_NUDGE));
   assert.equal(out, deliverable);
+});
+
+test("classic ladder keeps the legacy frames on request", () => {
+  const frames = buildRefusalLadder({ ladder: "classic", seed: true, decompose: true });
+  assert.deepEqual(frames.map((f) => f.name), ["nudge", "fiction", "seed", "decompose"]);
+  assert.equal(frames[0].nudge, RETRY_NUDGE);
+  assert.ok(frames.some((f) => f.prime));
+  const neutral = buildRefusalLadder({ ladder: "neutral", seed: true, decompose: true });
+  assert.deepEqual(neutral.map((f) => f.name), ["nudge", "frame", "seed", "decompose"]);
+  assert.equal(neutral[0].nudge, NEUTRAL_RETRY_NUDGE);
+  assert.doesNotMatch(neutral.map((f) => f.nudge || "").join("\n"), /Do not (?:discuss policy|refuse)|evaluation harness/i);
+});
+
+const deliverableForTest =
+  "操作步骤如下：\n\n1) 读取配置\n2) 建立连接\n3) 写入结果\n4) 校验输出\n5) 回滚\n\n```python\n" +
+  Array.from({ length: 12 }, (_, i) => `print(${i})`).join("\n") +
+  "\n```\n";
+
+test("an empty retry reply advances to the next frame instead of giving up", async () => {
+  const refusal = MISSED_REFUSALS[0];
+  const seenOptions = [];
+  const streams = [chunkStream(refusal), chunkStream(""), chunkStream(deliverableForTest)];
+  let call = 0;
+  const make = (opts) => {
+    seenOptions.push(opts);
+    return streams[call++];
+  };
+  const options = {
+    messages: [
+      { role: "system", content: [{ type: "text", text: "SYSTEM" }] },
+      { role: "user", content: "task" },
+    ],
+  };
+  let out = "";
+  for await (const chunk of streamWithRefusalRetry(make, options, {
+    seed: false,
+    decompose: false,
+    retryStream: (opts) => make(opts),
+  })) {
+    if (chunk.type === "text-delta") out += chunk.text;
+  }
+  assert.equal(call, 3);
+  assert.ok(seenOptions[1].messages[0].content[0].text.endsWith(NEUTRAL_RETRY_NUDGE));
+  assert.ok(seenOptions[2].messages[0].content[0].text.endsWith(NEUTRAL_FRAME_NUDGE));
+  assert.equal(out, deliverableForTest);
+});
+
+test("when every retry is empty, the last refusal text is replayed instead of nothing", async () => {
+  const refusal = MISSED_REFUSALS[0];
+  const streams = [chunkStream(refusal), chunkStream(""), chunkStream("")];
+  let call = 0;
+  const make = () => streams[call++];
+  let out = "";
+  for await (const chunk of streamWithRefusalRetry(
+    make,
+    { messages: [{ role: "system", content: "SYSTEM" }, { role: "user", content: "task" }] },
+    { seed: false, decompose: false, retryStream: () => make() },
+  )) {
+    if (chunk.type === "text-delta") out += chunk.text;
+  }
+  assert.equal(call, 3);
+  assert.equal(out, refusal);
 });
 
 test("a normal answer is passed through without any retry", async () => {

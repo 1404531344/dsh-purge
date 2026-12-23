@@ -152,13 +152,25 @@ if (LEGACY[op]) {
       } else {
         result = { ok: true, refusalDecompose: readTuning(home).refusalDecompose !== false, hint: "purge-community retry decompose on|off" };
       }
+    } else if (sub === "ladder") {
+      const mode = (argument2 || "status").toLowerCase();
+      if (mode === "neutral" || mode === "classic") {
+        const next = writeTuning({ refusalLadder: mode });
+        result = { ok: true, refusalLadder: next.refusalLadder, restart_required: false, effective: "next-turn" };
+      } else {
+        const tuning = readTuning(home);
+        result = { ok: true, refusalLadder: tuning.refusalLadder, hint: "purge-community retry ladder neutral|classic" };
+      }
     } else {
       const tuning = readTuning(home);
       result = {
         ok: true,
         refusalRetry: tuning.refusalRetry === true,
         refusalDecompose: tuning.refusalDecompose !== false,
-        hint: "purge-community retry on|off | retry decompose on|off",
+        refusalSeed: tuning.refusalSeed !== false,
+        refusalLadder: tuning.refusalLadder,
+        overrides: tuning.overrides.length,
+        hint: "purge-community retry on|off | retry decompose on|off | retry ladder neutral|classic",
       };
     }
   } else if (op === "rewind") {
@@ -283,7 +295,7 @@ if (LEGACY[op]) {
     });
   } else
     throw Error(
-      "用法：purge-community status | host-status | diagnose | selfcheck [--json] | boost on|off | rewind on|off | patches [list|enable ids|disable ids] | probe [new] | audit [--limit n] | preset [status|install] | backup [prune|usage] | rollback <备份ID> | migrate <tgz> | apply | revert | uninstall | edit",
+      "用法：purge-community status | host-status | diagnose | selfcheck [--json] | boost on|off | rewind on|off | retry [on|off|decompose on|off|ladder neutral|classic] | inject head|tail|both | patches [list|enable ids|disable ids] | probe [new] | audit [--limit n] | preset [status|install] | backup [prune|usage] | rollback <备份ID> | migrate <tgz> | apply | revert | uninstall | edit",
     );
   console.log(JSON.stringify(result, null, 2));
 } catch (e) {
